@@ -13,6 +13,7 @@ load_dotenv()
 # ============================================================================
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 BOT_NAME = "Token Market Monitor"
+GROQ_API = os.getenv("GROQ_API", "")
 
 # ============================================================================
 # REDIS CONFIG (FOR REAL-TIME PRICES)

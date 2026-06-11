@@ -148,17 +148,24 @@ def create_main_menu(lang: str) -> InlineKeyboardMarkup:
                     style="danger"
                 ),
                 InlineKeyboardButton(
-                    text=get_message(lang, "help_button"),
-                    callback_data="menu_help",
+                    text=get_message(lang, "settings_button"),
+                    callback_data="menu_settings",
                     style="danger"
                 ),
             ],
             [
                 InlineKeyboardButton(
+                    text=get_message(lang, "help_button"),
+                    callback_data="menu_help",
+                    style="danger"
+                ),
+                InlineKeyboardButton(
                     text=get_message(lang, "privacy_button"),
                     callback_data="menu_privacy",
                     style="success"
                 ),
+            ],
+            [
                 InlineKeyboardButton(
                     text=get_message(lang, "terms_button"),
                     callback_data="menu_terms",
@@ -584,12 +591,16 @@ async def fetch_news(query: CallbackQuery):
             )
             return
         
-        # Format brief titles without outbound links.
-        news_text = "<b>Market briefs</b>\n\n"
+        # Format brief titles with outbound links.
+        news_text = "<b>Market briefs</b> 📰\n\n"
         for i, item in enumerate(news_items, 1):
             title = escape(item.get("title", "Market article"))
             source = escape(item.get("source", "Market source"))
-            news_text += f"{i}. <b>{title}</b>\n<i>Source: {source}</i>\n\n"
+            link = item.get("link", "")
+            if link:
+                news_text += f"🔹 <b>{title}</b>\n<i>Source: {source}</i>\n<a href='{link}'>Read more</a>\n\n"
+            else:
+                news_text += f"🔹 <b>{title}</b>\n<i>Source: {source}</i>\n\n"
         
         keyboard = InlineKeyboardMarkup(
             inline_keyboard=[[
@@ -957,7 +968,7 @@ async def settings_menu(query: CallbackQuery):
                     style="danger"
                 ),
                 InlineKeyboardButton(
-                    text=get_message(lang, "news_toggle_button"),
+                    text=f"{get_message(lang, 'news_toggle_button')}: {status_text}",
                     callback_data="news_toggle",
                     style="success" if news_enabled else "danger"
                 ),
@@ -1056,16 +1067,31 @@ async def background_broadcast_news():
             if not news_queue:
                 continue
             
-            batch = db.pop_news_batch(batch_size=3)
+            import random
+            batch_size = random.randint(1, min(3, len(news_queue)))
+            raw_batch = db.pop_news_batch(batch_size=batch_size)
+            
+            # Summarize right before broadcasting to save API limits
+            batch = []
+            for item in raw_batch:
+                summary = await api_utils.scrape_and_summarize(item["link"])
+                if summary:
+                    item["summary"] = summary
+                batch.append(item)
+                
             subscribed_users = db.get_subscribed_users()
             
             for user_id in subscribed_users:
                 try:
-                    news_text = "<b>Market brief update</b>\n\n"
-                    for i, item in enumerate(batch, 1):
+                    news_text = "<b>Market brief update</b> 📰\n\n"
+                    for item in batch:
                         title = escape(item.get("title", "Market article"))
-                        source = escape(item.get("source", "Market source"))
-                        news_text += f"{i}. <b>{title}</b>\n<i>Source: {source}</i>\n\n"
+                        link = item.get("link", "")
+                        summary = escape(item.get("summary", ""))
+                        if summary:
+                            news_text += f"🔹 <b>{title}</b>\n{summary}\n<a href='{link}'>Read more</a>\n\n"
+                        else:
+                            news_text += f"🔹 <b>{title}</b>\n<a href='{link}'>Read more</a>\n\n"
                     
                     await bot.send_message(
                         user_id, news_text,
@@ -1073,8 +1099,7 @@ async def background_broadcast_news():
                             inline_keyboard=[[
                                 InlineKeyboardButton(
                                     text="Brief settings",
-                                    callback_data="menu_settings",
-                                    style="success"
+                                    callback_data="menu_settings"
                                 )
                             ]]
                         )

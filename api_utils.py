@@ -9,6 +9,8 @@ import asyncio
 import xml.etree.ElementTree as ET
 from typing import Dict, List, Optional, Any
 import matplotlib.pyplot as plt
+from bs4 import BeautifulSoup
+import json
 import matplotlib.dates as mdates
 from datetime import datetime, timezone
 import io
@@ -256,6 +258,79 @@ async def fetch_crypto_news(limit: int = 5) -> List[Dict[str, str]]:
     except Exception as e:
         logger.error(f"❌ News fetch error: {e}")
         return []
+
+
+# ============================================================================
+# AI SUMMARIZATION (GROQ)
+# ============================================================================
+
+async def scrape_and_summarize(url: str) -> Optional[str]:
+    """Scrape article and summarize using Groq API"""
+    if not config.GROQ_API:
+        logger.warning("⚠️ GROQ_API not set, skipping summarization")
+        return None
+        
+    try:
+        # 1. Scrape content
+        headers_scrape = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
+        }
+        async with aiohttp.ClientSession() as session:
+            async with session.get(url, headers=headers_scrape, timeout=10) as resp:
+                if resp.status != 200:
+                    return None
+                html = await resp.text()
+                
+        soup = BeautifulSoup(html, "html.parser")
+        # Remove scripts and styles
+        for script in soup(["script", "style"]):
+            script.decompose()
+        
+        # Get text
+        text = soup.get_text(separator=' ')
+        # Clean up whitespace
+        lines = (line.strip() for line in text.splitlines())
+        chunks = (phrase.strip() for line in lines for phrase in line.split("  "))
+        text = ' '.join(chunk for chunk in chunks if chunk)
+        
+        # Truncate to avoid huge prompts (first 4000 chars is usually enough for a summary)
+        text = text[:4000]
+        
+        # 2. Summarize with Groq
+        groq_url = "https://api.groq.com/openai/v1/chat/completions"
+        headers = {
+            "Authorization": f"Bearer {config.GROQ_API}",
+            "Content-Type": "application/json",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
+        }
+        data = {
+            "model": "llama-3.1-8b-instant",
+            "messages": [
+                {
+                    "role": "system",
+                    "content": "You are a professional financial news summarizer. Provide a highly concise, neutral 1-2 sentence summary of the following article. Do not use hype words like 'rocket' or 'moon'. Do not give financial advice. Output ONLY the summary text."
+                },
+                {
+                    "role": "user",
+                    "content": text
+                }
+            ],
+            "max_tokens": 150
+        }
+        
+        async with aiohttp.ClientSession() as session:
+            async with session.post(groq_url, headers=headers, json=data, timeout=15) as resp:
+                if resp.status != 200:
+                    logger.error(f"❌ Groq API error: {resp.status} {await resp.text()}")
+                    return None
+                
+                result = await resp.json()
+                summary = result["choices"][0]["message"]["content"].strip()
+                return summary
+                
+    except Exception as e:
+        logger.error(f"❌ Scrape/Summarize error for {url}: {e}")
+        return None
 
 
 # ============================================================================
