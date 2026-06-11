@@ -5,3 +5,4 @@ aiohttp
 matplotlib
 Pillow
 beautifulsoup4
+dotenv
